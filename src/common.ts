@@ -11,6 +11,11 @@ export interface Recording {
   filename: string;
   name: string;
   category: string;
+  type: string;
+  people: string[];
   timestamp: string;
+  note: string;
   size: number;
 }
+
+export const ENTRY_TYPES = ['decision', 'test', 'failure', 'meeting', 'other'];

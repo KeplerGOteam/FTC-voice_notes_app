@@ -6,7 +6,7 @@ import os from 'os';
 import https from 'https';
 import { fileURLToPath } from 'url';
 import { UPLOAD_PASSWORD, DOWNLOAD_PASSWORD, downloadToken, metaHash } from './auth.js';
-import { ensureDirs, UPLOAD_DIR, loadRecordings, saveRecordings } from './storage.js';
+import { ensureDirs, UPLOAD_DIR, loadRecordings, saveRecordings, loadPeople, savePeople, loadSettings, saveSettings } from './storage.js';
 
 ensureDirs();
 
@@ -55,9 +55,12 @@ app.post('/api/auth', rateLimit, (req, res) => {
   res.json({ token: downloadToken() });
 });
 
-app.post('/api/upload', rateLimit, upload.single('file'), (req, res) => {
-  const { name, category, timestamp, password, metaHash: hash } = req.body;
-  if (!req.file || !name || !category || !timestamp || !hash) {
+app.post('/api/upload', rateLimit, upload.fields([{ name: 'file', maxCount: 1 }, { name: 'photos', maxCount: 20 }]), (req, res) => {
+  const { name, category, timestamp, password, note, type, metaHash: hash } = req.body;
+  const people = [].concat(req.body.people || []);
+  const audio = req.files?.file?.[0];
+  const photos = req.files?.photos || [];
+  if (!audio || !name || !category || !timestamp || !hash) {
     return res.status(400).json({ error: 'missing fields' });
   }
   if (password !== UPLOAD_PASSWORD) {
@@ -65,26 +68,98 @@ app.post('/api/upload', rateLimit, upload.single('file'), (req, res) => {
     return res.status(401).json({ error: 'wrong password' });
   }
   clearFailures(req);
-  if (metaHash(name, category, timestamp) !== hash) {
+  if (metaHash(name, category, timestamp, note, type, people) !== hash) {
     return res.status(400).json({ error: 'metadata hash mismatch' });
   }
-  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const ext = (path.extname(req.file.originalname) || '.mp3').toLowerCase();
-  const filename = id + ext;
-  fs.writeFileSync(path.join(UPLOAD_DIR, filename), req.file.buffer);
+  if (photos.some(p => !p.mimetype.startsWith('image/'))) {
+    return res.status(400).json({ error: 'photos must be images' });
+  }
+  const batchId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const ext = (path.extname(audio.originalname) || '.mp3').toLowerCase();
+  const filename = batchId + ext;
+  fs.writeFileSync(path.join(UPLOAD_DIR, filename), audio.buffer);
+  const photoNames = photos.map((p, i) => {
+    const photoExt = (path.extname(p.originalname) || '.jpg').toLowerCase();
+    const photoName = `ph_${batchId}_${i}${photoExt}`;
+    fs.writeFileSync(path.join(UPLOAD_DIR, photoName), p.buffer);
+    return photoName;
+  });
   const list = loadRecordings();
   list.push({
-    id,
+    id: batchId,
     filename,
-    originalName: req.file.originalname,
+    originalName: audio.originalname,
     name,
     category,
+    type: type || 'other',
+    people,
     timestamp,
-    size: req.file.size,
+    note: note || '',
+    batchId,
+    photos: photoNames,
+    size: audio.size,
     uploadedAt: new Date().toISOString()
   });
   saveRecordings(list);
-  res.json({ ok: true, id });
+  res.json({ ok: true, id: batchId });
+});
+
+app.get('/api/people', (req, res) => {
+  res.json(loadPeople());
+});
+
+app.get('/api/guidance', (req, res) => {
+  res.json({ guidance: loadSettings().guidance || '' });
+});
+
+app.post('/api/guidance', (req, res) => {
+  const { token, guidance } = req.body || {};
+  if (token !== downloadToken()) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  const settings = loadSettings();
+  settings.guidance = String(guidance || '');
+  saveSettings(settings);
+  res.json({ ok: true });
+});
+
+app.post('/api/people', (req, res) => {
+  const { token, name } = req.body || {};
+  if (token !== downloadToken()) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  const trimmed = String(name || '').trim();
+  if (!trimmed) {
+    return res.status(400).json({ error: 'name required' });
+  }
+  const people = loadPeople();
+  if (!people.includes(trimmed)) people.push(trimmed);
+  savePeople(people);
+  res.json({ ok: true, people });
+});
+
+app.delete('/api/people', (req, res) => {
+  const { token, name } = req.body || {};
+  if (token !== downloadToken()) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  savePeople(loadPeople().filter(p => p !== name));
+  res.json({ ok: true });
+});
+
+app.post('/api/note', (req, res) => {
+  const { token, id, note } = req.body || {};
+  if (token !== downloadToken()) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  const list = loadRecordings();
+  const rec = list.find(r => r.id === id);
+  if (!rec) {
+    return res.status(404).json({ error: 'not found' });
+  }
+  rec.note = String(note || '');
+  saveRecordings(list);
+  res.json({ ok: true });
 });
 
 function requireToken(req, res, next) {
@@ -110,8 +185,11 @@ app.post('/api/delete', (req, res) => {
   const keep = list.filter(r => !ids.includes(r.id));
   for (const r of list) {
     if (ids.includes(r.id)) {
-      const filePath = path.join(UPLOAD_DIR, path.basename(r.filename));
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      const targets = [r.filename, ...(r.photos || [])];
+      for (const f of targets) {
+        const filePath = path.join(UPLOAD_DIR, path.basename(f));
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      }
     }
   }
   saveRecordings(keep);

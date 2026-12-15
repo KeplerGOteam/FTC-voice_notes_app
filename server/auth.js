@@ -14,6 +14,8 @@ export function downloadToken() {
   return crypto.createHash('sha256').update(DOWNLOAD_PASSWORD + ':dl').digest('hex');
 }
 
-export function metaHash(name, category, timestamp) {
-  return crypto.createHash('sha256').update(`${name}|${category}|${timestamp}`).digest('hex');
+export function metaHash(name, category, timestamp, note, type, people) {
+  return crypto.createHash('sha256')
+    .update(`${name}|${category}|${timestamp}|${note || ''}|${type || ''}|${(people || []).join('|')}`)
+    .digest('hex');
 }

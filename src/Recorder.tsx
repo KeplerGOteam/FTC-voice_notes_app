@@ -5,7 +5,7 @@ declare global {
 }
 
 import { useEffect, useRef, useState } from 'react';
-import { sha256Hex, LAST_PASSWORD_KEY } from './common';
+import { sha256Hex, LAST_PASSWORD_KEY, ENTRY_TYPES } from './common';
 
 const CATEGORIES = ['CAD', 'CODE', 'OTHER'];
 
@@ -20,6 +20,36 @@ export default function Recorder() {
   const [password, setPassword] = useState(() => localStorage.getItem(LAST_PASSWORD_KEY) || '');
   const [uploading, setUploading] = useState(false);
   const [elapsed, setElapsed] = useState(0);
+  const [note, setNote] = useState('');
+  const [photos, setPhotos] = useState<File[]>([]);
+  const [entryType, setEntryType] = useState('other');
+  const [peopleOptions, setPeopleOptions] = useState<string[]>([]);
+  const [selectedPeople, setSelectedPeople] = useState<Set<string>>(new Set());
+  const [guidance, setGuidance] = useState('');
+  const [showGuidance, setShowGuidance] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/people')
+      .then(r => r.json())
+      .then(setPeopleOptions)
+      .catch(() => {});
+    fetch('/api/guidance')
+      .then(r => r.json())
+      .then(async d => {
+        const g = d.guidance || '';
+        setGuidance(g);
+        if (g) {
+          const seen = localStorage.getItem('guidanceSeenHash');
+          if (seen !== await sha256Hex(g)) setShowGuidance(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const dismissGuidance = async () => {
+    localStorage.setItem('guidanceSeenHash', await sha256Hex(guidance));
+    setShowGuidance(false);
+  };
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
 
@@ -54,7 +84,7 @@ export default function Recorder() {
       setRecording(true);
       setStatus('recording...');
     } catch {
-      setStatus('microphone access denied');
+      setStatus('microphone blocked - browsers only allow it on HTTPS (or localhost). Open the site via https:// or import a file instead.');
     }
   };
 
@@ -101,21 +131,49 @@ export default function Recorder() {
     setStatus(`imported ${file.name} (${file.type || 'audio'})`);
   };
 
+  const onAddPhotos = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length > 0) setPhotos(prev => [...prev, ...files]);
+    e.target.value = '';
+  };
+
+  const removePhoto = (idx: number) => {
+    setPhotos(prev => prev.filter((_, i) => i !== idx));
+  };
+
+  const togglePerson = (p: string) => {
+    setSelectedPeople(prev => {
+      const next = new Set(prev);
+      if (next.has(p)) next.delete(p);
+      else next.add(p);
+      return next;
+    });
+  };
+
   const upload = async () => {
-    if (!blob) return;
+    if (uploading) return;
+    if (!blob) {
+      setStatus('nothing to upload: record first (mic needs HTTPS) or import a file');
+      return;
+    }
     if (!name.trim()) {
       setStatus('enter a name first');
       return;
     }
     const timestamp = new Date().toISOString();
-    const hash = await sha256Hex(`${name}|${category}|${timestamp}`);
+    const peopleList = peopleOptions.filter(p => selectedPeople.has(p));
+    const hash = await sha256Hex(`${name}|${category}|${timestamp}|${note}|${entryType}|${peopleList.join('|')}`);
     const form = new FormData();
     form.append('file', blob, `${name}.mp3`);
     form.append('name', name);
     form.append('category', category);
     form.append('timestamp', timestamp);
     form.append('password', password);
+    form.append('note', note);
+    form.append('type', entryType);
+    peopleList.forEach(p => form.append('people', p));
     form.append('metaHash', hash);
+    photos.forEach(p => form.append('photos', p));
     setUploading(true);
     setStatus('uploading...');
     try {
@@ -129,16 +187,35 @@ export default function Recorder() {
         setBlob(null);
         setPreviewUrl('');
         setName('');
+        setNote('');
+        setPhotos([]);
+        setSelectedPeople(new Set());
+        setEntryType('other');
       }
-    } catch {
-      setStatus('upload failed: network error');
+    } catch (err) {
+      setStatus(`upload failed: ${err instanceof Error ? err.message : 'no connection to server'}`);
     }
     setUploading(false);
   };
 
   return (
     <main>
-      <h1>Voice Recorder</h1>
+      <h1>
+        Voice Recorder
+        {guidance && (
+          <button className="info-btn" title="note instructions" onClick={() => setShowGuidance(true)}>i</button>
+        )}
+      </h1>
+      {showGuidance && guidance && (
+        <div className="modal-backdrop" onClick={() => setShowGuidance(false)}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <h3>How to structure your notes</h3>
+            <p className="guidance-text">{guidance}</p>
+            <button onClick={dismissGuidance}>Don't show again</button>
+            <button onClick={() => setShowGuidance(false)}>Close</button>
+          </div>
+        </div>
+      )}
       <section>
         <button onClick={startRecording} disabled={recording}>Record</button>
         <button onClick={togglePause} disabled={!recording}>{paused ? 'Resume' : 'Pause'}</button>
@@ -154,6 +231,41 @@ export default function Recorder() {
       {previewUrl && <audio src={previewUrl} controls />}
       <section>
         <label>
+          Note:
+          <textarea value={note} onChange={e => setNote(e.target.value)} placeholder="optional context for this recording" />
+        </label>
+      </section>
+      <section>
+        <label>
+          Add photos:
+          <input type="file" accept="image/*" multiple onChange={onAddPhotos} />
+        </label>
+      </section>
+      {photos.length > 0 && (
+        <div className="photo-grid">
+          {photos.map((p, i) => (
+            <div key={i} className="photo-item">
+              <img src={URL.createObjectURL(p)} alt={`photo ${i + 1}`} />
+              <button onClick={() => removePhoto(i)}>x</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {peopleOptions.length > 0 && (
+        <section className="chips">
+          {peopleOptions.map(p => (
+            <button
+              key={p}
+              className={selectedPeople.has(p) ? 'chip chip-on' : 'chip'}
+              onClick={() => togglePerson(p)}
+            >
+              {p}
+            </button>
+          ))}
+        </section>
+      )}
+      <section>
+        <label>
           Name:
           <input type="text" value={name} onChange={e => setName(e.target.value)} />
         </label>
@@ -164,10 +276,16 @@ export default function Recorder() {
           </select>
         </label>
         <label>
+          Type:
+          <select value={entryType} onChange={e => setEntryType(e.target.value)}>
+            {ENTRY_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </label>
+        <label>
           Password:
           <input type="password" value={password} autoComplete="current-password" onChange={e => setPassword(e.target.value)} />
         </label>
-        <button onClick={upload} disabled={!blob || uploading}>Upload</button>
+        <button onClick={upload} disabled={uploading}>Upload</button>
       </section>
       <p id="status">{status}</p>
     </main>

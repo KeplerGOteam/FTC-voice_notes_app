@@ -3,3 +3,7 @@ dist/
 uploads/
 data/
 .env
+ai-export.json
+notebook.md
+notebook-images/
+tools/venv/

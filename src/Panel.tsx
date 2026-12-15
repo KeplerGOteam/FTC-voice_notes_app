@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Recording } from './common';
+import { Fragment, useEffect, useState } from 'react';
+import { Recording, ENTRY_TYPES } from './common';
 
 const CATEGORIES = ['ALL', 'CAD', 'CODE', 'OTHER'];
 
@@ -12,6 +12,24 @@ export default function Panel() {
   const [unlocked, setUnlocked] = useState(false);
   const [status, setStatus] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [people, setPeople] = useState<string[]>([]);
+  const [newPerson, setNewPerson] = useState('');
+  const [guidanceDraft, setGuidanceDraft] = useState('');
+
+  useEffect(() => {
+    if (unlocked) {
+      fetch('/api/people')
+        .then(r => r.json())
+        .then(setPeople)
+        .catch(() => {});
+      fetch('/api/guidance')
+        .then(r => r.json())
+        .then(d => setGuidanceDraft(d.guidance || ''))
+        .catch(() => {});
+    }
+  }, [unlocked]);
 
   const filtered = categoryFilter === 'ALL' ? recordings : recordings.filter(r => r.category === categoryFilter);
 
@@ -22,7 +40,12 @@ export default function Panel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password })
       });
-      const data = await res.json();
+      let data: any = {};
+      try {
+        data = await res.json();
+      } catch {
+        data = { error: `server returned HTTP ${res.status}` };
+      }
       if (!res.ok) {
         setStatus(`unlock failed: ${data.error}`);
         return;
@@ -35,8 +58,8 @@ export default function Panel() {
       setSelected(new Set());
       setUnlocked(true);
       setStatus(`${list.length} recordings loaded`);
-    } catch {
-      setStatus('unlock failed: network error');
+    } catch (err) {
+      setStatus(`unlock failed: ${err instanceof Error ? err.message : 'no connection to server'}`);
     }
   };
 
@@ -93,6 +116,92 @@ export default function Panel() {
     }
   };
 
+  const toggleDetail = (r: Recording) => {
+    if (detailId === r.id) {
+      setDetailId(null);
+    } else {
+      setDetailId(r.id);
+      setNoteDraft(r.note || '');
+    }
+  };
+
+  const saveNote = async (id: string) => {
+    try {
+      const res = await fetch('/api/note', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, id, note: noteDraft })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus(`save failed: ${data.error}`);
+        return;
+      }
+      setRecordings(prev => prev.map(r => (r.id === id ? { ...r, note: noteDraft } : r)));
+      setStatus('note saved');
+    } catch {
+      setStatus('save failed: network error');
+    }
+  };
+
+  const addPerson = async () => {
+    const name = newPerson.trim();
+    if (!name) return;
+    try {
+      const res = await fetch('/api/people', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, name })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus(`add failed: ${data.error}`);
+        return;
+      }
+      setPeople(data.people);
+      setNewPerson('');
+      setStatus(`registered ${name}`);
+    } catch {
+      setStatus('add failed: network error');
+    }
+  };
+
+  const removePerson = async (name: string) => {
+    try {
+      const res = await fetch('/api/people', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, name })
+      });
+      if (!res.ok) {
+        setStatus('remove failed');
+        return;
+      }
+      setPeople(prev => prev.filter(p => p !== name));
+      setStatus(`removed ${name}`);
+    } catch {
+      setStatus('remove failed: network error');
+    }
+  };
+
+  const saveGuidance = async () => {
+    try {
+      const res = await fetch('/api/guidance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, guidance: guidanceDraft })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus(`save failed: ${data.error}`);
+        return;
+      }
+      setStatus('instructions saved');
+    } catch {
+      setStatus('save failed: network error');
+    }
+  };
+
   return (
     <main>
       <h1>Admin Panel</h1>
@@ -125,25 +234,76 @@ export default function Panel() {
           <button onClick={() => setConfirmingDelete(true)} disabled={selected.size === 0}>
             Delete selected ({selected.size})
           </button>
+          <section className="team">
+            <strong>Team:</strong>
+            {people.map(p => (
+              <span key={p} className="chip chip-on">
+                {p}
+                <button onClick={() => removePerson(p)}>x</button>
+              </span>
+            ))}
+            {people.length === 0 && <span className="muted">nobody registered yet</span>}
+            <input
+              type="text"
+              placeholder="new member name"
+              value={newPerson}
+              onChange={e => setNewPerson(e.target.value)}
+            />
+            <button onClick={addPerson}>Register</button>
+          </section>
+          <section className="guidance-edit">
+            <strong>Instructions for members:</strong>
+            <textarea
+              value={guidanceDraft}
+              onChange={e => setGuidanceDraft(e.target.value)}
+              placeholder="how should the team structure their notes so they have value later?"
+            />
+            <button onClick={saveGuidance}>Save instructions</button>
+          </section>
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th></th><th>Name</th><th>Category</th><th>Timestamp</th><th>Size</th><th></th></tr>
-              </thead>
-              <tbody>
+                <tr><th></th><th>Name</th><th>Category</th><th>Type</th><th>People</th><th>Timestamp</th><th>Size</th><th></th></tr>
+              </thead>              <tbody>
                 {filtered.map(r => (
-                  <tr key={r.id}>
-                    <td><input type="checkbox" checked={selected.has(r.id)} onChange={() => toggle(r.id)} /></td>
-                    <td>{r.name}</td>
-                    <td>{r.category}</td>
-                    <td>{new Date(r.timestamp).toLocaleString()}</td>
-                    <td>{Math.round(r.size / 1024)} KB</td>
-                    <td>
-                      <a href={`/files/${encodeURIComponent(r.filename)}?token=${token}`} download={`${r.name}.mp3`}>
-                        download
-                      </a>
-                    </td>
-                  </tr>
+                  <Fragment key={r.id}>
+                    <tr onClick={() => toggleDetail(r)} className="row-click">
+                      <td onClick={e => e.stopPropagation()}><input type="checkbox" checked={selected.has(r.id)} onChange={() => toggle(r.id)} /></td>
+                      <td>{r.name}</td>
+                      <td>{r.category}</td>
+                      <td>{r.type}</td>
+                      <td>{(r.people || []).join(', ') || '-'}</td>
+                      <td>{new Date(r.timestamp).toLocaleString()}</td>
+                      <td>{Math.round(r.size / 1024)} KB</td>
+                      <td onClick={e => e.stopPropagation()}>
+                        <a href={`/files/${encodeURIComponent(r.filename)}?token=${token}`} download={`${r.name}.mp3`}>
+                          download
+                        </a>
+                      </td>
+                    </tr>
+                    {detailId === r.id && (
+                      <tr className="detail-row">
+                        <td colSpan={8}>
+                          <div className="detail">
+                            <div className="detail-photos">
+                              {(r.photos || []).map(p => (
+                                <a key={p} href={`/files/${encodeURIComponent(p)}?token=${token}`} target="_blank" rel="noreferrer">
+                                  <img src={`/files/${encodeURIComponent(p)}?token=${token}`} alt={p} />
+                                </a>
+                              ))}
+                              {(r.photos || []).length === 0 && <span className="muted">no photos in this batch</span>}
+                            </div>
+                            <textarea
+                              value={noteDraft}
+                              onChange={e => setNoteDraft(e.target.value)}
+                              placeholder="note for this recording"
+                            />
+                            <button onClick={() => saveNote(r.id)}>Save note</button>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

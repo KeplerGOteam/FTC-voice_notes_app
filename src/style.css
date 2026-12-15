@@ -62,7 +62,7 @@ audio {
 
 table {
   width: 100%;
-  min-width: 560px;
+  min-width: 700px;
   border-collapse: collapse;
   margin-top: 0.75rem;
 }
@@ -88,10 +88,13 @@ th, td {
 }
 
 .modal {
-  background: #fff;
+  background: #ffffff;
+  opacity: 1;
   padding: 1.5rem;
   border-radius: 8px;
-  max-width: 380px;
+  max-width: min(500px, calc(100vw - 32px));
+  max-height: 80vh;
+  overflow-y: auto;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
 }
 
@@ -104,4 +107,108 @@ th, td {
   color: #fff;
   border: none;
   margin-right: 0.5rem;
+}
+
+.row-click {
+  cursor: pointer;
+}
+
+.detail-row td {
+  background: #fafafa;
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.detail textarea {
+  width: 100%;
+  min-height: 60px;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.photo-grid, .detail-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.photo-item {
+  position: relative;
+}
+
+.photo-item img, .detail-photos img {
+  width: 90px;
+  height: 90px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.photo-item button {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 0 6px;
+  line-height: 1.2;
+}
+
+.muted {
+  color: #999;
+}
+
+.chips, .team {
+  flex-wrap: wrap;
+}
+
+.chip {
+  border: 1px solid #bbb;
+  border-radius: 16px;
+  background: #eee;
+}
+
+.chip-on {
+  border-color: #2e7d32;
+  background: #e8f5e9;
+}
+
+.team .chip button {
+  margin-left: 4px;
+  padding: 0 4px;
+}
+
+.info-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid #888;
+  background: #eee;
+  font-style: italic;
+  font-weight: 700;
+  margin-left: 0.6rem;
+  vertical-align: middle;
+}
+
+.modal {
+  max-width: min(500px, calc(100vw - 32px));
+  max-height: 80vh;
+  overflow-y: overlay;
+  opacity: 1;
+}
+.guidance-text {
+  white-space: pre-wrap;
+}
+
+.guidance-edit {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.guidance-edit textarea {
+  width: 100%;
+  min-height: 90px;
+  font-family: inherit;
+  resize: vertical;
 }
