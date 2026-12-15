@@ -6,7 +6,7 @@ Record voice memos in the browser (MP3), upload with a password, bulk-download f
 ## Deploy (Made for Ubuntu)
 
 ```bash
-git clone https://github.com/KeplerGOteam/FTC-voice_notes_app.git && cd voice-recorder && chmod +x deploy.sh && ./deploy.sh <yourdomain.com>
+git clone https://github.com/KeplerGOteam/FTC-voice_notes_app.git && cd FTC-voice_notes_app && chmod +x deploy.sh && ./deploy.sh <yourdomain.com>
 ```
 
 Point the domain's DNS at the server first; open ports 80+443; Node, certbot (Let's Encrypt), systemd service and auto-renew are set up by the script. Passwords go in `.env` (see `.env.example`), never in git - stay safe guys
