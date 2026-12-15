@@ -1,0 +1,152 @@
+import express from 'express';
+import multer from 'multer';
+import path from 'path';
+import fs from 'fs';
+import os from 'os';
+import https from 'https';
+import { fileURLToPath } from 'url';
+import { UPLOAD_PASSWORD, DOWNLOAD_PASSWORD, downloadToken, metaHash } from './auth.js';
+import { ensureDirs, UPLOAD_DIR, loadRecordings, saveRecordings } from './storage.js';
+
+ensureDirs();
+
+const DIST_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json());
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
+
+const MAX_ATTEMPTS = 5;
+const LOCKOUT_MS = 15 * 60 * 1000;
+const failedLogins = new Map();
+
+function rateLimit(req, res, next) {
+  const entry = failedLogins.get(req.ip);
+  if (entry && entry.until > Date.now()) {
+    const wait = Math.ceil((entry.until - Date.now()) / 1000);
+    return res.status(429).json({ error: `too many attempts, retry in ${wait}s` });
+  }
+  next();
+}
+
+function recordFailure(req) {
+  const entry = failedLogins.get(req.ip) || { count: 0, until: 0 };
+  entry.count += 1;
+  if (entry.count >= MAX_ATTEMPTS) {
+    entry.until = Date.now() + LOCKOUT_MS;
+    entry.count = 0;
+  }
+  failedLogins.set(req.ip, entry);
+}
+
+function clearFailures(req) {
+  failedLogins.delete(req.ip);
+}
+
+app.use(express.static(DIST_DIR));
+
+app.post('/api/auth', rateLimit, (req, res) => {
+  const { password } = req.body || {};
+  if (password !== DOWNLOAD_PASSWORD) {
+    recordFailure(req);
+    return res.status(401).json({ error: 'wrong password' });
+  }
+  clearFailures(req);
+  res.json({ token: downloadToken() });
+});
+
+app.post('/api/upload', rateLimit, upload.single('file'), (req, res) => {
+  const { name, category, timestamp, password, metaHash: hash } = req.body;
+  if (!req.file || !name || !category || !timestamp || !hash) {
+    return res.status(400).json({ error: 'missing fields' });
+  }
+  if (password !== UPLOAD_PASSWORD) {
+    recordFailure(req);
+    return res.status(401).json({ error: 'wrong password' });
+  }
+  clearFailures(req);
+  if (metaHash(name, category, timestamp) !== hash) {
+    return res.status(400).json({ error: 'metadata hash mismatch' });
+  }
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const ext = (path.extname(req.file.originalname) || '.mp3').toLowerCase();
+  const filename = id + ext;
+  fs.writeFileSync(path.join(UPLOAD_DIR, filename), req.file.buffer);
+  const list = loadRecordings();
+  list.push({
+    id,
+    filename,
+    originalName: req.file.originalname,
+    name,
+    category,
+    timestamp,
+    size: req.file.size,
+    uploadedAt: new Date().toISOString()
+  });
+  saveRecordings(list);
+  res.json({ ok: true, id });
+});
+
+function requireToken(req, res, next) {
+  if (req.query.token !== downloadToken()) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  next();
+}
+
+app.get('/api/recordings', requireToken, (req, res) => {
+  res.json(loadRecordings());
+});
+
+app.post('/api/delete', (req, res) => {
+  const { token, ids } = req.body || {};
+  if (token !== downloadToken()) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  if (!Array.isArray(ids) || ids.length === 0) {
+    return res.status(400).json({ error: 'no ids' });
+  }
+  const list = loadRecordings();
+  const keep = list.filter(r => !ids.includes(r.id));
+  for (const r of list) {
+    if (ids.includes(r.id)) {
+      const filePath = path.join(UPLOAD_DIR, path.basename(r.filename));
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    }
+  }
+  saveRecordings(keep);
+  res.json({ ok: true, deleted: list.length - keep.length });
+});
+
+app.get('/files/:filename', requireToken, (req, res) => {
+  const filePath = path.join(UPLOAD_DIR, path.basename(req.params.filename));
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'not found' });
+  }
+  res.download(filePath);
+});
+
+app.use((req, res) => {
+  if (req.method === 'GET' && !req.url.startsWith('/api') && !req.url.startsWith('/files')) {
+    return res.sendFile(path.join(DIST_DIR, 'index.html'));
+  }
+  res.status(404).json({ error: 'not found' });
+});
+
+function printUrls(label, port) {
+  const nets = os.networkInterfaces();
+  const ips = Object.values(nets).flat().filter(n => n && n.family === 'IPv4' && !n.internal).map(n => n.address);
+  console.log(`${label} listening on ${label.toLowerCase().includes('https') ? 'https' : 'http'}://localhost:${port}`);
+  ips.forEach(ip => console.log(`LAN: ${label.toLowerCase().includes('https') ? 'https' : 'http'}://${ip}:${port}`));
+}
+
+const TLS_CERT = process.env.TLS_CERT;
+const TLS_KEY = process.env.TLS_KEY;
+const PORT = process.env.PORT || 3000;
+
+if (TLS_CERT && TLS_KEY) {
+  const server = https.createServer({ cert: fs.readFileSync(TLS_CERT), key: fs.readFileSync(TLS_KEY) }, app);
+  server.listen(443, () => printUrls('HTTPS', 443));
+} else {
+  app.listen(PORT, '0.0.0.0', () => printUrls('HTTP', PORT));
+}
