@@ -5,6 +5,9 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+
 
 def week_label(iso_date: str) -> str:
     day = datetime.fromisoformat(iso_date.replace('Z', '+00:00')).date()
