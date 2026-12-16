@@ -2,7 +2,7 @@
 set -euo pipefail
 
 DOMAIN=$1
-SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 
 if [ -z "$DOMAIN" ]; then
   echo "usage: ./deploy.sh <your-domain.com>"
@@ -32,7 +32,9 @@ cd "$SCRIPT_DIR"
 npm ci
 npm run build
 
-python3 -m venv tools/venv
+if [ ! -d tools/venv ]; then
+  python3 -m venv tools/venv
+fi
 tools/venv/bin/pip install -r tools/requirements.txt
 
 if [ ! -f .env ]; then

@@ -7,3 +7,5 @@ ai-export.json
 notebook.md
 notebook-images/
 tools/venv/
+# Playwright CLI output (may contain credentials)
+.playwright-cli/

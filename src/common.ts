@@ -15,7 +15,37 @@ export interface Recording {
   people: string[];
   timestamp: string;
   note: string;
+  photos?: string[];
   size: number;
 }
 
 export const ENTRY_TYPES = ['decision', 'test', 'failure', 'meeting', 'other'];
+
+export const TASK_TAGS = ['CAD', 'CODE', 'OTHER'] as const;
+
+export type TaskTag = (typeof TASK_TAGS)[number];
+
+export const TASK_STATUSES = ['NEW', 'IN_PROGRESS', 'IN_TESTING', 'FINISHED'] as const;
+
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export const STATUS_LABELS: Record<TaskStatus, string> = {
+  NEW: 'New',
+  IN_PROGRESS: 'In progress',
+  IN_TESTING: 'In testing',
+  FINISHED: 'Finished'
+};
+
+export interface Todo {
+  id: string;
+  title: string;
+  text: string;
+  tag: TaskTag;
+  status: TaskStatus;
+  assignees: string[];
+  doers: string[];
+  doneBy: string | null;
+  createdAt?: string;
+  source: string;
+  recording?: string;
+}

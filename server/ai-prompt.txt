@@ -1,0 +1,1 @@
+// here goes your custom prompt for processing the notes creator

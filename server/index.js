@@ -6,7 +6,8 @@ import os from 'os';
 import https from 'https';
 import { fileURLToPath } from 'url';
 import { UPLOAD_PASSWORD, DOWNLOAD_PASSWORD, downloadToken, metaHash } from './auth.js';
-import { ensureDirs, UPLOAD_DIR, loadRecordings, saveRecordings, loadPeople, savePeople, loadSettings, saveSettings } from './storage.js';
+import { ensureDirs, UPLOAD_DIR, loadRecordings, saveRecordings, loadPeople, savePeople, loadSettings, saveSettings, loadTodos, saveTodos } from './storage.js';
+import { aiEnabled, enqueue, enqueuePending } from './ai.js';
 
 ensureDirs();
 
@@ -58,12 +59,13 @@ app.post('/api/auth', rateLimit, (req, res) => {
 app.post('/api/upload', rateLimit, upload.fields([{ name: 'file', maxCount: 1 }, { name: 'photos', maxCount: 20 }]), (req, res) => {
   const { name, category, timestamp, password, note, type, metaHash: hash } = req.body;
   const people = [].concat(req.body.people || []);
+  const forBoard = req.body.forBoard === '1' || req.body.forBoard === 'true';
   const audio = req.files?.file?.[0];
   const photos = req.files?.photos || [];
   if (!audio || !name || !category || !timestamp || !hash) {
     return res.status(400).json({ error: 'missing fields' });
   }
-  if (password !== UPLOAD_PASSWORD) {
+  if (req.body.token !== downloadToken() && password !== UPLOAD_PASSWORD) {
     recordFailure(req);
     return res.status(401).json({ error: 'wrong password' });
   }
@@ -91,6 +93,7 @@ app.post('/api/upload', rateLimit, upload.fields([{ name: 'file', maxCount: 1 },
     originalName: audio.originalname,
     name,
     category,
+    forBoard,
     type: type || 'other',
     people,
     timestamp,
@@ -102,6 +105,7 @@ app.post('/api/upload', rateLimit, upload.fields([{ name: 'file', maxCount: 1 },
   });
   saveRecordings(list);
   res.json({ ok: true, id: batchId });
+  enqueue(list[list.length - 1]);
 });
 
 app.get('/api/people', (req, res) => {
@@ -196,6 +200,136 @@ app.post('/api/delete', (req, res) => {
   res.json({ ok: true, deleted: list.length - keep.length });
 });
 
+app.get('/api/todos', (req, res) => {
+  res.json(loadTodos());
+});
+
+app.post('/api/todos/claim', rateLimit, (req, res) => {
+  const { password, id, name } = req.body || {};
+  if (password !== UPLOAD_PASSWORD) {
+    recordFailure(req);
+    return res.status(401).json({ error: 'wrong password' });
+  }
+  clearFailures(req);
+  const trimmed = String(name || '').trim();
+  if (!trimmed) {
+    return res.status(400).json({ error: 'name required' });
+  }
+  const todos = loadTodos();
+  const todo = todos.find(t => t.id === id);
+  if (!todo) {
+    return res.status(404).json({ error: 'not found' });
+  }
+  if (todo.doers.includes(trimmed)) {
+    todo.doers = todo.doers.filter(d => d !== trimmed);
+  } else {
+    todo.doers.push(trimmed);
+  }
+  saveTodos(todos);
+  res.json(todo);
+});
+
+app.post('/api/todos/done', rateLimit, (req, res) => {
+  const { password, id, name } = req.body || {};
+  if (password !== UPLOAD_PASSWORD) {
+    recordFailure(req);
+    return res.status(401).json({ error: 'wrong password' });
+  }
+  clearFailures(req);
+  const todos = loadTodos();
+  const todo = todos.find(t => t.id === id);
+  if (!todo) {
+    return res.status(404).json({ error: 'not found' });
+  }
+  todo.status = 'FINISHED';
+  todo.doneBy = String(name || '').trim() || null;
+  todo.doneAt = new Date().toISOString();
+  saveTodos(todos);
+  res.json(todo);
+});
+
+app.post('/api/todos/status', (req, res) => {
+  const { token, id, status } = req.body || {};
+  if (token !== downloadToken()) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  if (!['NEW', 'IN_PROGRESS', 'IN_TESTING', 'FINISHED'].includes(status)) {
+    return res.status(400).json({ error: 'invalid status' });
+  }
+  const todos = loadTodos();
+  const todo = todos.find(t => t.id === id);
+  if (!todo) {
+    return res.status(404).json({ error: 'not found' });
+  }
+  todo.status = status;
+  if (status !== 'FINISHED') {
+    todo.doneBy = null;
+    delete todo.doneAt;
+  }
+  saveTodos(todos);
+  res.json(todo);
+});
+
+app.post('/api/todos', (req, res) => {
+  const { token, title, text, tag, assignees } = req.body || {};
+  if (token !== downloadToken()) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  const trimmed = String(text || '').trim();
+  if (!trimmed) {
+    return res.status(400).json({ error: 'text required' });
+  }
+  const todo = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    title: String(title || '').trim(),
+    text: trimmed,
+    tag: ['CAD', 'CODE', 'OTHER'].includes(tag) ? tag : 'OTHER',
+    status: 'NEW',
+    assignees: Array.isArray(assignees) ? assignees.filter(a => typeof a === 'string') : [],
+    doers: [],
+    doneBy: null,
+    createdAt: new Date().toISOString(),
+    source: 'admin'
+  };
+  const todos = loadTodos();
+  todos.push(todo);
+  saveTodos(todos);
+  res.json(todo);
+});
+
+app.post('/api/todos/update', (req, res) => {
+  const { token, id, title, text, tag, assignees } = req.body || {};
+  if (token !== downloadToken()) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  const todos = loadTodos();
+  const todo = todos.find(t => t.id === id);
+  if (!todo) {
+    return res.status(404).json({ error: 'not found' });
+  }
+  const trimmed = String(text || '').trim();
+  if (!trimmed) {
+    return res.status(400).json({ error: 'text required' });
+  }
+  todo.title = String(title || '').trim();
+  todo.text = trimmed;
+  if (['CAD', 'CODE', 'OTHER'].includes(tag)) todo.tag = tag;
+  if (Array.isArray(assignees)) {
+    todo.assignees = assignees.filter(a => typeof a === 'string');
+  }
+  saveTodos(todos);
+  res.json(todo);
+});
+
+app.post('/api/todos/delete', (req, res) => {
+  const { token, id } = req.body || {};
+  if (token !== downloadToken()) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  saveTodos(loadTodos().filter(t => t.id !== id));
+  res.json({ ok: true });
+});
+
 app.get('/files/:filename', requireToken, (req, res) => {
   const filePath = path.join(UPLOAD_DIR, path.basename(req.params.filename));
   if (!fs.existsSync(filePath)) {
@@ -221,6 +355,11 @@ function printUrls(label, port) {
 const TLS_CERT = process.env.TLS_CERT;
 const TLS_KEY = process.env.TLS_KEY;
 const PORT = process.env.PORT || 3000;
+
+if (aiEnabled()) {
+  console.log('AI task extraction enabled (openrouter)');
+  enqueuePending();
+}
 
 if (TLS_CERT && TLS_KEY) {
   const server = https.createServer({ cert: fs.readFileSync(TLS_CERT), key: fs.readFileSync(TLS_KEY) }, app);

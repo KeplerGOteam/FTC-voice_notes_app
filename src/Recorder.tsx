@@ -225,7 +225,7 @@ export default function Recorder() {
       <section>
         <label>
           Or import an audio file:
-          <input type="file" accept="audio/*" onChange={onImport} />
+          <input type="file" accept="audio/*,video/mp4,.mp4" onChange={onImport} />
         </label>
       </section>
       {previewUrl && <audio src={previewUrl} controls />}

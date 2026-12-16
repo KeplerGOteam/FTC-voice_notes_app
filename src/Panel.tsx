@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useState } from 'react';
 import { Recording, ENTRY_TYPES } from './common';
+import TasksAdmin from './TasksAdmin';
 
 const CATEGORIES = ['ALL', 'CAD', 'CODE', 'OTHER'];
 
 export default function Panel() {
+  const [tab, setTab] = useState<'recordings' | 'tasks'>('recordings');
   const [password, setPassword] = useState('');
   const [token, setToken] = useState('');
   const [recordings, setRecordings] = useState<Recording[]>([]);
@@ -216,6 +218,13 @@ export default function Panel() {
       )}
       {unlocked && (
         <div>
+          <div className="status-switch">
+            <button className={tab === 'recordings' ? 'status-on' : ''} onClick={() => setTab('recordings')}>Recordings</button>
+            <button className={tab === 'tasks' ? 'status-on' : ''} onClick={() => setTab('tasks')}>Tasks</button>
+          </div>
+          {tab === 'tasks' && <TasksAdmin token={token} />}
+          {tab === 'recordings' && (
+          <>
           <label>
             Filter:
             <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}>
@@ -308,6 +317,8 @@ export default function Panel() {
               </tbody>
             </table>
           </div>
+          </>
+          )}
         </div>
       )}
       {confirmingDelete && (

@@ -44,6 +44,12 @@ def parse_args():
         help='re-transcribe everything, ignoring the cache',
     )
     parser.add_argument(
+        '--transcribe-one',
+        metavar='FILE',
+        type=Path,
+        help='transcribe a single audio file, print JSON and exit (used by the server)',
+    )
+    parser.add_argument(
         '--ai',
         metavar='FILE',
         help='also write a structured JSON export (for offline post-processing)',
@@ -66,6 +72,20 @@ def save_cache(root: Path, cache: dict):
 def transcribe(model, audio_path: Path, language: str) -> str:
     segments, _info = model.transcribe(str(audio_path), language=language, vad_filter=True)
     return '\n'.join(segment.text.strip() for segment in segments)
+
+
+def load_model(model_size: str):
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        sys.exit('faster-whisper is not installed: pip install -r tools/requirements.txt')
+    return WhisperModel(model_size, device='cpu', compute_type='int8')
+
+
+def transcribe_one(file_path: Path, model_size: str, language: str):
+    model = load_model(model_size)
+    text = transcribe(model, file_path, language)
+    print(json.dumps({'transcript': text}, ensure_ascii=False))
 
 
 def build_section(rec: dict, transcript: str, image_dir: Path, uploads_dir: Path) -> str:
@@ -114,6 +134,13 @@ def build_ai_export(recordings: list, cache: dict) -> dict:
 
 def main():
     args = parse_args()
+    if args.transcribe_one:
+        if not args.transcribe_one.exists():
+            print(json.dumps({'error': 'file not found'}))
+            sys.exit(1)
+        transcribe_one(args.transcribe_one, args.model, args.language)
+        return
+
     root = args.root
     meta_file = root / 'data' / 'recordings.json'
     uploads_dir = root / 'uploads'
@@ -130,12 +157,8 @@ def main():
         if rec['filename'] not in cache and (uploads_dir / rec['filename']).exists()
     ]
     if pending:
-        try:
-            from faster_whisper import WhisperModel
-        except ImportError:
-            sys.exit('faster-whisper is not installed: pip install -r tools/requirements.txt')
         print(f'loading model "{args.model}" (first run downloads it)...')
-        model = WhisperModel(args.model, device='cpu', compute_type='int8')
+        model = load_model(args.model)
         for rec in pending:
             audio_path = uploads_dir / rec['filename']
             print(f"transcribing {rec['name']}...")
