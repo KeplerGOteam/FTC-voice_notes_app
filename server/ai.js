@@ -168,16 +168,17 @@ function transcribe(rec, onProgress) {
         reject(err);
       }
     });
-    proc.on('close', code => {
+    proc.on('close', (code, signal) => {
+      const how = code !== null ? `exit ${code}` : `killed by signal ${signal}`;
       try {
         const parsed = JSON.parse(out);
         if (code !== 0 || parsed.error) {
-          reject(new Error(parsed.error || `transcriber exited with code ${code}: ${err.slice(-300)}`));
+          reject(new Error(parsed.error || `transcriber ended (${how}): ${err.slice(-300)}`));
         } else {
           resolve(parsed.transcript || '');
         }
       } catch {
-        reject(new Error(`transcriber produced no JSON (exit ${code}): ${err.slice(-300)}`));
+        reject(new Error(`transcriber produced no JSON (${how}): ${err.slice(-300)}`));
       }
     });
   });

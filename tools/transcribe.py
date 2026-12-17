@@ -75,6 +75,8 @@ def save_cache(root: Path, cache: dict):
 
 def transcribe(model, audio_path: Path, language: str, on_progress=None) -> str:
     segments, info = model.transcribe(str(audio_path), language=language, vad_filter=True, beam_size=1)
+    if on_progress and info.duration:
+        print(f'DURATION {int(info.duration)}s', file=sys.stderr, flush=True)
     parts = []
     duration = info.duration or 0
     last_pct = -1
