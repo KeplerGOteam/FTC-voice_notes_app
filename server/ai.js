@@ -172,7 +172,9 @@ async function extractTasks(rec, transcript) {
   if (!res.ok) {
     throw new Error(data?.error?.message || `openrouter returned HTTP ${res.status}`);
   }
-  return parseTasks(data.choices?.[0]?.message?.content || '');
+  const raw = data.choices?.[0]?.message?.content || '';
+  console.log(`ai: model reply for "${rec.name}": ${raw.slice(0, 800)}`);
+  return parseTasks(raw);
 }
 
 function parseTasks(text) {
