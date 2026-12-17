@@ -4,6 +4,15 @@ import TasksAdmin from './TasksAdmin';
 
 const CATEGORIES = ['ALL', 'CAD', 'CODE', 'OTHER'];
 
+type AiStatus = { id: string; name: string; state: string; pct?: number; message?: string };
+
+const AI_LABELS: Record<string, string> = {
+  queued: 'waiting in queue',
+  extracting: 'extracting tasks',
+  done: 'done',
+  failed: 'failed'
+};
+
 export default function Panel() {
   const [tab, setTab] = useState<'recordings' | 'tasks'>('recordings');
   const [password, setPassword] = useState('');
@@ -19,6 +28,7 @@ export default function Panel() {
   const [people, setPeople] = useState<string[]>([]);
   const [newPerson, setNewPerson] = useState('');
   const [guidanceDraft, setGuidanceDraft] = useState('');
+  const [aiStatus, setAiStatus] = useState<AiStatus[]>([]);
 
   useEffect(() => {
     if (unlocked) {
@@ -32,6 +42,22 @@ export default function Panel() {
         .catch(() => {});
     }
   }, [unlocked]);
+
+  useEffect(() => {
+    if (!unlocked) return;
+    let alive = true;
+    const poll = () =>
+      fetch(`/api/ai/status?token=${token}`)
+        .then(r => r.json())
+        .then(d => { if (alive) setAiStatus(d); })
+        .catch(() => {});
+    poll();
+    const t = setInterval(poll, 3000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [unlocked, token]);
 
   const filtered = categoryFilter === 'ALL' ? recordings : recordings.filter(r => r.category === categoryFilter);
 
@@ -285,9 +311,11 @@ export default function Panel() {
                       <td>{new Date(r.timestamp).toLocaleString()}</td>
                       <td>{Math.round(r.size / 1024)} KB</td>
                       <td onClick={e => e.stopPropagation()}>
-                        <a href={`/files/${encodeURIComponent(r.filename)}?token=${token}`} download={`${r.name}.mp3`}>
-                          download
-                        </a>
+                        {r.filename && (
+                          <a href={`/files/${encodeURIComponent(r.filename)}?token=${token}`} download={`${r.name}.mp3`}>
+                            download
+                          </a>
+                        )}
                       </td>
                     </tr>
                     {detailId === r.id && (
@@ -317,6 +345,27 @@ export default function Panel() {
               </tbody>
             </table>
           </div>
+          {aiStatus.length > 0 && (
+            <section className="ai-status">
+              <strong>AI processing:</strong>
+              {aiStatus.map(s => (
+                <div key={s.id} className="ai-row">
+                  <span className="ai-name">{s.name}</span>
+                  {s.state === 'transcribing' ? (
+                    <>
+                      <span className="ai-bar"><span className="ai-bar-fill" style={{ width: `${s.pct || 0}%` }} /></span>
+                      <span className="ai-pct">{s.pct || 0}%</span>
+                    </>
+                  ) : (
+                    <span className={s.state === 'failed' ? 'ai-state ai-failed' : 'ai-state'}>
+                      {AI_LABELS[s.state] || s.state}
+                    </span>
+                  )}
+                  {s.message && <span className="ai-message">{s.message}</span>}
+                </div>
+              ))}
+            </section>
+          )}
           </>
           )}
         </div>

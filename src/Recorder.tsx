@@ -152,8 +152,8 @@ export default function Recorder() {
 
   const upload = async () => {
     if (uploading) return;
-    if (!blob) {
-      setStatus('nothing to upload: record first (mic needs HTTPS) or import a file');
+    if (!blob && !note.trim()) {
+      setStatus('nothing to upload: record/import audio or write a text note');
       return;
     }
     if (!name.trim()) {
@@ -164,7 +164,7 @@ export default function Recorder() {
     const peopleList = peopleOptions.filter(p => selectedPeople.has(p));
     const hash = await sha256Hex(`${name}|${category}|${timestamp}|${note}|${entryType}|${peopleList.join('|')}`);
     const form = new FormData();
-    form.append('file', blob, `${name}.mp3`);
+    if (blob) form.append('file', blob, `${name}.mp3`);
     form.append('name', name);
     form.append('category', category);
     form.append('timestamp', timestamp);
@@ -232,7 +232,7 @@ export default function Recorder() {
       <section>
         <label>
           Note:
-          <textarea value={note} onChange={e => setNote(e.target.value)} placeholder="optional context for this recording" />
+          <textarea value={note} onChange={e => setNote(e.target.value)} placeholder="optional text note - can be sent with the audio or on its own" />
         </label>
       </section>
       <section>

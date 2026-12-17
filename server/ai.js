@@ -25,7 +25,18 @@ function pythonBin() {
   }
   return 'python';
 }
-const MAX_CONCURRENT = 2;
+const MAX_CONCURRENT = 1;
+
+const statuses = new Map();
+
+function setStatus(rec, patch) {
+  const cur = statuses.get(rec.id) || { id: rec.id, name: rec.name };
+  statuses.set(rec.id, { ...cur, ...patch });
+}
+
+export function aiStatuses() {
+  return [...statuses.values()];
+}
 
 const PROMPT_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'ai-prompt.txt');
 
@@ -40,13 +51,14 @@ export function enqueue(rec) {
   if (!aiEnabled() || rec.aiDone || !rec.forBoard) return;
   if (queue.some(r => r.id === rec.id)) return;
   queue.push(rec);
+  setStatus(rec, { state: 'queued' });
   pump();
 }
 
 export function enqueuePending() {
   if (!aiEnabled()) return;
   loadRecordings()
-    .filter(r => r.forBoard && !r.aiDone && fs.existsSync(path.join(UPLOAD_DIR, r.filename)))
+    .filter(r => r.forBoard && !r.aiDone && r.filename && fs.existsSync(path.join(UPLOAD_DIR, r.filename)))
     .forEach(enqueue);
 }
 
@@ -55,7 +67,10 @@ function pump() {
     const rec = queue.shift();
     running += 1;
     processRecording(rec)
-      .catch(err => console.error(`ai: failed for "${rec.name}": ${err.message} (will retry on restart)`))
+      .catch(err => {
+        setStatus(rec, { state: 'failed', message: err.message });
+        console.error(`ai: failed for "${rec.name}": ${err.message} (will retry on restart)`);
+      })
       .finally(() => {
         running -= 1;
         pump();
@@ -65,21 +80,29 @@ function pump() {
 
 async function processRecording(rec) {
   console.log(`ai: processing "${rec.name}"`);
-  const transcriptPath = path.join(TRANSCRIPTS_DIR, `${rec.id}.txt`);
+  setStatus(rec, { state: 'transcribing', pct: 0 });
   let transcript;
-  if (fs.existsSync(transcriptPath)) {
-    transcript = fs.readFileSync(transcriptPath, 'utf-8');
+  if (!rec.filename) {
+    transcript = rec.note || '';
   } else {
-    console.log(`ai: transcribing "${rec.name}" (first run downloads the model, this can take a while)...`);
-    transcript = await transcribe(rec);
-    fs.writeFileSync(transcriptPath, transcript);
+    const transcriptPath = path.join(TRANSCRIPTS_DIR, `${rec.id}.txt`);
+    if (fs.existsSync(transcriptPath)) {
+      transcript = fs.readFileSync(transcriptPath, 'utf-8');
+    } else {
+      console.log(`ai: transcribing "${rec.name}" (first run downloads the model, this can take a while)...`);
+      transcript = await transcribe(rec, pct => setStatus(rec, { pct }));
+      fs.writeFileSync(transcriptPath, transcript);
+    }
   }
   if (!transcript.trim()) {
     console.log(`ai: nothing understood in "${rec.name}" (empty or non-speech audio), skipping task extraction`);
+    setStatus(rec, { state: 'done', message: 'nothing understood' });
     markDone(rec);
     return;
   }
+  setStatus(rec, { state: 'extracting' });
   const tasks = await extractTasks(rec, transcript);
+  let message;
   if (tasks.length > 0) {
     const todos = loadTodos();
     for (const t of tasks) {
@@ -98,10 +121,13 @@ async function processRecording(rec) {
       });
     }
     saveTodos(todos);
+    message = `${tasks.length} task(s) added`;
     console.log(`ai: added ${tasks.length} task(s) from "${rec.name}"`);
   } else {
+    message = 'no tasks found';
     console.log(`ai: no tasks found in "${rec.name}"`);
   }
+  setStatus(rec, { state: 'done', message });
   markDone(rec);
 }
 
@@ -114,7 +140,7 @@ function markDone(rec) {
   }
 }
 
-function transcribe(rec) {
+function transcribe(rec, onProgress) {
   return new Promise((resolve, reject) => {
     const bin = pythonBin();
     const proc = spawn(bin, [
@@ -126,7 +152,15 @@ function transcribe(rec) {
     let out = '';
     let err = '';
     proc.stdout.on('data', d => { out += d; });
-    proc.stderr.on('data', d => { err += d; });
+    proc.stderr.on('data', d => {
+      err += d;
+      for (const line of String(d).split('\n')) {
+        if (line.startsWith('PROGRESS ')) {
+          const pct = parseInt(line.slice(9), 10);
+          if (!Number.isNaN(pct)) onProgress(pct);
+        }
+      }
+    });
     proc.on('error', err => {
       if (err.code === 'ENOENT') {
         reject(new Error(`python failed to start - run "pip install faster-whisper" for your python, or set PYTHON_BIN in .env to your python.exe`));

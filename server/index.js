@@ -7,7 +7,7 @@ import https from 'https';
 import { fileURLToPath } from 'url';
 import { UPLOAD_PASSWORD, DOWNLOAD_PASSWORD, downloadToken, metaHash } from './auth.js';
 import { ensureDirs, UPLOAD_DIR, loadRecordings, saveRecordings, loadPeople, savePeople, loadSettings, saveSettings, loadTodos, saveTodos } from './storage.js';
-import { aiEnabled, enqueue, enqueuePending } from './ai.js';
+import { aiEnabled, enqueue, enqueuePending, aiStatuses } from './ai.js';
 
 ensureDirs();
 
@@ -62,7 +62,7 @@ app.post('/api/upload', rateLimit, upload.fields([{ name: 'file', maxCount: 1 },
   const forBoard = req.body.forBoard === '1' || req.body.forBoard === 'true';
   const audio = req.files?.file?.[0];
   const photos = req.files?.photos || [];
-  if (!audio || !name || !category || !timestamp || !hash) {
+  if ((!audio && !(note || '').trim()) || !name || !category || !timestamp || !hash) {
     return res.status(400).json({ error: 'missing fields' });
   }
   if (req.body.token !== downloadToken() && password !== UPLOAD_PASSWORD) {
@@ -77,9 +77,16 @@ app.post('/api/upload', rateLimit, upload.fields([{ name: 'file', maxCount: 1 },
     return res.status(400).json({ error: 'photos must be images' });
   }
   const batchId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const ext = (path.extname(audio.originalname) || '.mp3').toLowerCase();
-  const filename = batchId + ext;
-  fs.writeFileSync(path.join(UPLOAD_DIR, filename), audio.buffer);
+  let filename = null;
+  let originalName = null;
+  let size = 0;
+  if (audio) {
+    const ext = (path.extname(audio.originalname) || '.mp3').toLowerCase();
+    filename = batchId + ext;
+    fs.writeFileSync(path.join(UPLOAD_DIR, filename), audio.buffer);
+    originalName = audio.originalname;
+    size = audio.size;
+  }
   const photoNames = photos.map((p, i) => {
     const photoExt = (path.extname(p.originalname) || '.jpg').toLowerCase();
     const photoName = `ph_${batchId}_${i}${photoExt}`;
@@ -90,7 +97,7 @@ app.post('/api/upload', rateLimit, upload.fields([{ name: 'file', maxCount: 1 },
   list.push({
     id: batchId,
     filename,
-    originalName: audio.originalname,
+    originalName,
     name,
     category,
     forBoard,
@@ -100,7 +107,7 @@ app.post('/api/upload', rateLimit, upload.fields([{ name: 'file', maxCount: 1 },
     note: note || '',
     batchId,
     photos: photoNames,
-    size: audio.size,
+    size,
     uploadedAt: new Date().toISOString()
   });
   saveRecordings(list);
@@ -175,6 +182,10 @@ function requireToken(req, res, next) {
 
 app.get('/api/recordings', requireToken, (req, res) => {
   res.json(loadRecordings());
+});
+
+app.get('/api/ai/status', requireToken, (req, res) => {
+  res.json(aiStatuses());
 });
 
 app.post('/api/delete', (req, res) => {

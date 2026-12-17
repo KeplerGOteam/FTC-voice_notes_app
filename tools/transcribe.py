@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import shutil
 import sys
 from datetime import datetime, timedelta
@@ -72,9 +73,23 @@ def save_cache(root: Path, cache: dict):
     cache_file.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
-def transcribe(model, audio_path: Path, language: str) -> str:
-    segments, _info = model.transcribe(str(audio_path), language=language, vad_filter=True)
-    return '\n'.join(segment.text.strip() for segment in segments)
+def transcribe(model, audio_path: Path, language: str, on_progress=None) -> str:
+    segments, info = model.transcribe(str(audio_path), language=language, vad_filter=True, beam_size=1)
+    parts = []
+    duration = info.duration or 0
+    last_pct = -1
+    for segment in segments:
+        parts.append(segment.text.strip())
+        if on_progress and duration:
+            pct = min(99, int(segment.end / duration * 100))
+            if pct != last_pct:
+                last_pct = pct
+                on_progress(pct)
+    return '\n'.join(parts)
+
+
+def report_progress(pct: int):
+    print(f'PROGRESS {pct}', file=sys.stderr, flush=True)
 
 
 def load_model(model_size: str):
@@ -82,12 +97,12 @@ def load_model(model_size: str):
         from faster_whisper import WhisperModel
     except ImportError:
         sys.exit('faster-whisper is not installed: pip install -r tools/requirements.txt')
-    return WhisperModel(model_size, device='cpu', compute_type='int8')
+    return WhisperModel(model_size, device='cpu', compute_type='int8', cpu_threads=min(4, os.cpu_count() or 4))
 
 
 def transcribe_one(file_path: Path, model_size: str, language: str):
     model = load_model(model_size)
-    text = transcribe(model, file_path, language)
+    text = transcribe(model, file_path, language, on_progress=report_progress)
     print(json.dumps({'transcript': text}, ensure_ascii=False))
 
 
